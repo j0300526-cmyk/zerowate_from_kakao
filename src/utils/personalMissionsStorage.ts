@@ -9,18 +9,31 @@ export async function loadHistory(): Promise<MissionsRecord> {
     const records = new Map<string, {
       date: string; missionId: number; submission: string; completed: boolean;
     }>();
-    const read = (key: string) => JSON.parse(localStorage.getItem(key) || "null");
+    const read = (key: string) => {
+      try {
+        return JSON.parse(localStorage.getItem(key) || "null");
+      } catch {
+        return null;
+      }
+    };
+    const entries = (key: string) => {
+      const data = read(key);
+      return Array.isArray(data) ? data.filter(item =>
+        Number.isInteger(item?.missionId) && item.missionId > 0 &&
+        typeof item.submission === "string" && item.submission.trim() &&
+        item.submission.length <= 200) : [];
+    };
     const add = (date: string, item: any, completed: boolean) => {
       const key = date + "::" + item.submission;
       records.set(key, { date, missionId: item.missionId, submission: item.submission,
         completed: Boolean(completed || records.get(key)?.completed) });
     };
     for (const key of Object.keys(localStorage)) {
-      if (key.startsWith("personal_missions:")) {
-        for (const item of read(key) || []) add(key.split(":")[1], item, item.completed);
+      if (/^personal_missions:[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(key)) {
+        for (const item of entries(key)) add(key.split(":")[1], item, item.completed);
       }
       if (!key.startsWith("weekly_routines:")) continue;
-      for (const item of read(key) || []) {
+      for (const item of entries(key)) {
         const day = new Date(item.startDate + "T00:00:00Z");
         const remaining = 7 - ((day.getUTCDay() + 6) % 7);
         for (let i = 0; i < remaining; i++) {

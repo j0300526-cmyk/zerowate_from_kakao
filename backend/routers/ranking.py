@@ -1,7 +1,7 @@
 # 랭킹 라우터
 from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session
-from sqlalchemy import func, and_
+from sqlalchemy import and_
 from database import get_db
 from models import User, DayMission, GroupMissionCheck, GroupMember, GroupMission
 from schemas import RankingUserResponse, MyRankResponse

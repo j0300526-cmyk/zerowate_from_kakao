@@ -8,6 +8,7 @@ import re
 import sqlite3
 import tempfile
 from pathlib import Path
+from contextlib import closing
 
 import requests
 from fastapi import HTTPException
@@ -44,13 +45,12 @@ class Snapshot:
         response = requests.get(self.url, params={"cache": "0"},
                                 headers={**self.headers, "Accept-Encoding": "identity"}, timeout=8)
         if response.status_code == 404 and metadata.status_code == 404:
-            with sqlite3.connect(path) as target:
+            with closing(sqlite3.connect(path)) as target:
                 source = template.raw_connection()
                 try:
                     source.driver_connection.backup(target)
                 finally:
                     source.close()
-            target.close()
             return
         response.raise_for_status()
         if not self.etag:

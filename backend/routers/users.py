@@ -46,6 +46,8 @@ async def get_random_users(
     users = (
         db.query(User)
         .filter(User.id != current_user.id)
+        .filter(User.day_missions.any() | User.group_memberships.any() |
+                ~User.email.endswith("@guest.zero-waste.local"))
         .order_by(func.random())
         .limit(limit)
         .all()

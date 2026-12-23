@@ -13,9 +13,8 @@ load_dotenv()
 
 
 # Vercel Functions only provide writable temporary storage under /tmp.
-# This keeps the login-free demo fully free while local development still uses
-# the project directory. Demo data is recreated when a new function instance
-# starts, so this is intentionally not durable storage.
+# With private Blob storage configured, this is only the seed database.
+# Each request reads the latest durable snapshot into a separate temporary file.
 DEFAULT_DATABASE_URL = (
     "sqlite:////tmp/zero_waste.db"
     if os.getenv("VERCEL") or os.getenv("LAMBDA_TASK_ROOT")

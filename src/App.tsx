@@ -96,7 +96,7 @@ function App() {
   
   // API 호출 중복 방지를 위한 로딩 상태 추적
   const groupMissionCacheRef = useRef<Map<string, { data: Mission[]; timestamp: number }>>(new Map());
-  const groupMissionLoadingRef = useRef<Set<string>>(new Set());
+  const groupRequestRef = useRef(0);
   const followTodayRef = useRef(true);
 
   const [activeTab, setActiveTab] = useState<"personal" | "group">("personal");
@@ -219,6 +219,7 @@ function App() {
 
   const fetchMyGroups = useCallback(
     async (dateStr?: string | null, options?: { force?: boolean }) => {
+      const requestNumber = ++groupRequestRef.current;
       const forceReload = options?.force ?? false;
       const cacheKey = getGroupCacheKey(dateStr);
 
@@ -232,26 +233,13 @@ function App() {
         groupMissionCacheRef.current.delete(cacheKey);
       }
 
-      if (groupMissionLoadingRef.current.has(cacheKey)) {
-        return groupMissionCacheRef.current.get(cacheKey)?.data ?? [];
-      }
-
-      groupMissionLoadingRef.current.add(cacheKey);
-
-      try {
-        const groups = await groupMissionApi.getMyGroups(dateStr || undefined);
-        const normalized = groups.map((mission: Mission) =>
-          normalizeMissionParticipants(mission)
-        );
-        groupMissionCacheRef.current.set(cacheKey, {
-          data: normalized,
-          timestamp: Date.now(),
-        });
+      const groups = await groupMissionApi.getMyGroups(dateStr || undefined);
+      const normalized = groups.map((mission: Mission) => normalizeMissionParticipants(mission));
+      if (requestNumber === groupRequestRef.current) {
+        groupMissionCacheRef.current.set(cacheKey, { data: normalized, timestamp: Date.now() });
         setMyGroupMissions(normalized);
-        return normalized;
-      } finally {
-        groupMissionLoadingRef.current.delete(cacheKey);
       }
+      return normalized;
     },
     [normalizeMissionParticipants]
   );
@@ -499,7 +487,14 @@ function App() {
       setProfileColor(me.profile_color);
       setProfileAvatar(me.profile_avatar);
       setUserBio(me.bio || "");
-      await refreshHistory();
+      try {
+        await refreshHistory();
+      } catch {
+        // Keep the app usable if a legacy record can't be imported. No migration
+        // marker is written on failure, so the next visit can retry safely.
+        setMissions(await request<MissionsRecord>("/routines"));
+        showError("기존 기록 일부를 가져올 수 없어요. 브라우저에 원본이 남아 있어요.");
+      }
       setReady(true);
       void loadInviteCandidates();
       groupMissionApi.getRecommended()
@@ -521,6 +516,7 @@ function App() {
 
   useEffect(() => {
     if (!selectedDate || !ready) return;
+    setMyGroupMissions([]);
     fetchMyGroups(selectedDate).catch(() => showError("그룹 미션을 불러오지 못했어요."));
   }, [selectedDate, ready, fetchMyGroups, showError]);
 

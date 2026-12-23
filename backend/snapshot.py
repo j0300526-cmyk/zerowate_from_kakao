@@ -32,8 +32,18 @@ class Snapshot:
         self.etag = None
 
     def load(self, path, template):
-        response = requests.get(self.url, params={"cache": "0"}, headers=self.headers, timeout=8)
-        if response.status_code == 404:
+        # Use the storage API's version for conditional writes. The delivery
+        # endpoint can rewrite ETags when serving encoded responses.
+        metadata = requests.get(
+            "https://vercel.com/api/blob", params={"url": self.key},
+            headers={**self.headers, "x-api-version": "13"}, timeout=8,
+        )
+        if metadata.status_code != 404:
+            metadata.raise_for_status()
+            self.etag = metadata.json()["etag"]
+        response = requests.get(self.url, params={"cache": "0"},
+                                headers={**self.headers, "Accept-Encoding": "identity"}, timeout=8)
+        if response.status_code == 404 and metadata.status_code == 404:
             with sqlite3.connect(path) as target:
                 source = template.raw_connection()
                 try:
@@ -43,7 +53,10 @@ class Snapshot:
             target.close()
             return
         response.raise_for_status()
-        self.etag = response.headers["ETag"]
+        if not self.etag:
+            raise HTTPException(409, "snapshot_conflict")
+        if self.etag != response.headers.get("ETag"):
+            logger.info("Using storage API version instead of delivery ETag")
         data = gzip.decompress(response.content)
         if not data.startswith(b"SQLite format 3"):
             raise HTTPException(503, "저장된 데이터를 읽을 수 없어요.")
@@ -67,6 +80,7 @@ class Snapshot:
         if response.status_code in (409, 412) or (
             response.status_code == 400 and "already exists" in response.text.lower()
         ):
+            logger.warning("Snapshot conflict HTTP %s, conditional=%s", response.status_code, bool(self.etag))
             raise HTTPException(409, "snapshot_conflict")
         response.raise_for_status()
         self.etag = response.json().get("etag") or response.headers.get("ETag")

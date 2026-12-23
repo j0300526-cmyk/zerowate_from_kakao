@@ -70,6 +70,8 @@ def test_snapshot_restores_and_rejects_conflict(monkeypatch):
         response = requests.Response()
         response.status_code = 200 if store else 404
         response._content = store.get("data")
+        if "url" in kwargs["params"] and store:
+            response._content = ('{"etag":"%s"}' % store["version"]).encode()
         response.headers["ETag"] = str(store.get("version", 0))
         return response
 

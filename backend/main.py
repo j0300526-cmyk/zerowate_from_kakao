@@ -1,5 +1,8 @@
 # FastAPI 메인 애플리케이션
 from fastapi import FastAPI, Depends, Response
+from datetime import date
+from auth import get_current_user
+from schemas import UserResponse
 from database import get_db
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import text
@@ -132,6 +135,19 @@ app.include_router(group_missions.router, prefix="/api")
 app.include_router(friends.router, prefix="/api")
 app.include_router(ranking.router, prefix="/api")
 app.include_router(utils.router, prefix="/api")
+
+@app.get("/api/home")
+async def home(day: date, response: Response, user=Depends(get_current_user), db=Depends(get_db)):
+    """Render the home screen with one consistent per-request snapshot."""
+    response.headers["Cache-Control"] = "private, no-store"
+    return {
+        "user": UserResponse.model_validate(user).model_dump(exclude={"email"}),
+        "missions": routines.history(user, db),
+        "groups": await group_missions.get_my_groups(day.isoformat(), user, db),
+        "recommended": await group_missions.get_recommended(user, db),
+        "friends": await users.get_random_users(3, user, db),
+    }
+
 
 @app.get("/")
 async def root():

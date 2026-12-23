@@ -9,6 +9,7 @@ import sqlite3
 import tempfile
 from pathlib import Path
 from contextlib import closing
+from threading import local
 
 import requests
 from fastapi import HTTPException
@@ -17,6 +18,18 @@ from sqlalchemy.orm import Session
 from sqlalchemy.pool import NullPool
 
 logger = logging.getLogger(__name__)
+
+
+# Keep one immutable database image per worker. Always revalidate the
+# version with Blob. Each request still gets its own writable SQLite file.
+_cached = None
+_thread = local()
+
+
+def transport():
+    if not hasattr(_thread, "session"):
+        _thread.session = requests.Session()
+    return _thread.session
 
 
 class Snapshot:
@@ -31,18 +44,24 @@ class Snapshot:
         self.key = f"routine/{env}/v1.sqlite.gz"
         self.url = f"https://{store}.private.blob.vercel-storage.com/{self.key}"
         self.etag = None
+        self.http = transport()
 
     def load(self, path, template):
         # Use the storage API's version for conditional writes. The delivery
         # endpoint can rewrite ETags when serving encoded responses.
-        metadata = requests.get(
+        global _cached
+        metadata = self.http.get(
             "https://vercel.com/api/blob", params={"url": self.key},
             headers={**self.headers, "x-api-version": "13"}, timeout=8,
         )
         if metadata.status_code != 404:
             metadata.raise_for_status()
             self.etag = metadata.json()["etag"]
-        response = requests.get(self.url, params={"cache": "0"},
+            cached = _cached
+            if cached and cached[:2] == (self.url, self.etag):
+                path.write_bytes(cached[2])
+                return
+        response = self.http.get(self.url, params={"cache": "0"},
                                 headers={**self.headers, "Accept-Encoding": "identity"}, timeout=8)
         if response.status_code == 404 and metadata.status_code == 404:
             with closing(sqlite3.connect(path)) as target:
@@ -61,6 +80,7 @@ class Snapshot:
         if not data.startswith(b"SQLite format 3"):
             raise HTTPException(503, "저장된 데이터를 읽을 수 없어요.")
         path.write_bytes(data)
+        _cached = (self.url, self.etag, data)
 
     def save(self, path):
         headers = {
@@ -73,9 +93,11 @@ class Snapshot:
         }
         if self.etag:
             headers["x-if-match"] = self.etag
-        response = requests.put(
+        global _cached
+        data = path.read_bytes()
+        response = self.http.put(
             "https://vercel.com/api/blob", params={"pathname": self.key},
-            headers=headers, data=gzip.compress(path.read_bytes(), mtime=0), timeout=10,
+            headers=headers, data=gzip.compress(data, compresslevel=1, mtime=0), timeout=10,
         )
         if response.status_code in (409, 412) or (
             response.status_code == 400 and "already exists" in response.text.lower()
@@ -84,6 +106,8 @@ class Snapshot:
             raise HTTPException(409, "snapshot_conflict")
         response.raise_for_status()
         self.etag = response.json().get("etag") or response.headers.get("ETag")
+        if self.etag:
+            _cached = (self.url, self.etag, data)
 
 
 def snapshot_session(template):

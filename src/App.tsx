@@ -32,9 +32,18 @@ import {
 import { calculateStreak, countTotalMissions } from "./utils/missions";
 import { INITIAL_FRIENDS } from "./constants/users";
 import { STORAGE_KEYS } from "./constants/storage";
-import { api, friendApi, groupMissionApi, dayMissionApi, request, userApi } from "./api";
+import { api, friendApi, groupMissionApi, dayMissionApi, request } from "./api";
 import RankingPage from "./pages/Ranking";
+import type { User, Friend } from "./api/types";
 import { loadHistory } from "./utils/personalMissionsStorage";
+
+interface HomeData {
+  user: User;
+  missions: MissionsRecord;
+  groups: Mission[];
+  recommended: Mission[];
+  friends: Friend[];
+}
 
 const GROUP_CACHE_TTL = 30 * 1000;
 const GROUP_CACHE_BASE_KEY = "group:base";
@@ -266,12 +275,19 @@ function App() {
 
   const toggleMission = (entry: PersonalMissionEntry) => updateRoutines(async () => {
     if (!selectedDate || !entry.dayMissionId) return;
-    const result = await dayMissionApi.toggleComplete(selectedDate, entry.dayMissionId, !entry.completed);
-    setMissions(prev => ({
+    const apply = (completed: boolean) => setMissions(prev => ({
       ...prev,
-      [selectedDate]: prev[selectedDate].map(mission => mission.dayMissionId === result.id
-        ? { ...mission, completed: result.completed } : mission),
+      [selectedDate]: prev[selectedDate].map(mission => mission.dayMissionId === entry.dayMissionId
+        ? { ...mission, completed } : mission),
     }));
+    apply(!entry.completed);
+    try {
+      const result = await dayMissionApi.toggleComplete(selectedDate, entry.dayMissionId, !entry.completed);
+      if (result.completed !== !entry.completed) apply(result.completed);
+    } catch (error) {
+      apply(Boolean(entry.completed));
+      throw error;
+    }
   });
 
   const handleAddMissionSelections = ({ missionIds }: { missionIds: number[] }) =>
@@ -481,29 +497,30 @@ function App() {
   const initialize = useCallback(async () => {
     setLoadFailed(false);
     try {
-      const me = await userApi.getMe();
+      const day = getTodayKST();
+      const data = await request<HomeData>("/home?day=" + day);
+      const me = data.user;
       setUserName(me.name);
       setUserId(me.id);
       setProfileColor(me.profile_color);
       setProfileAvatar(me.profile_avatar);
       setUserBio(me.bio || "");
       try {
-        await refreshHistory();
+        setMissions(await loadHistory(data.missions));
       } catch {
-        // Keep the app usable if a legacy record can't be imported. No migration
-        // marker is written on failure, so the next visit can retry safely.
-        setMissions(await request<MissionsRecord>("/routines"));
+        setMissions(data.missions);
         showError("기존 기록 일부를 가져올 수 없어요. 브라우저에 원본이 남아 있어요.");
       }
+      const groups = data.groups.map(normalizeMissionParticipants);
+      groupMissionCacheRef.current.set(getGroupCacheKey(day), { data: groups, timestamp: Date.now() });
+      setMyGroupMissions(groups);
+      setRecommendedGroupMissions(data.recommended.map(normalizeMissionParticipants));
+      setFriends(data.friends.map(friend => ({ ...friend, profileColor: friend.profileColor || "bg-gray-300" })));
       setReady(true);
-      void loadInviteCandidates();
-      groupMissionApi.getRecommended()
-        .then(list => setRecommendedGroupMissions(list.map(normalizeMissionParticipants)))
-        .catch(() => showError("추천 그룹을 불러오지 못했어요."));
     } catch {
       setLoadFailed(true);
     }
-  }, [loadInviteCandidates, normalizeMissionParticipants, refreshHistory, showError]);
+  }, [normalizeMissionParticipants, showError]);
 
   useEffect(() => {
     if (started.current) return;
@@ -617,6 +634,7 @@ function App() {
 
           {currentPage === "ranking" && (
             <RankingPage
+              saving={saving}
               userName={userName}
               userId={userId}
               profileColor={profileColor}
@@ -655,7 +673,6 @@ function App() {
         </main>
 
         <BottomTab currentPage={currentPage} setCurrentPage={(page) => {
-          if (saving) return;
           setCurrentPage(page);
           window.scrollTo({ top: 0, behavior: "instant" as ScrollBehavior });
         }} />

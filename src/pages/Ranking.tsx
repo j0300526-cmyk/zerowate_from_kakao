@@ -7,6 +7,7 @@ import { rankingApi } from "../api/ranking";
 import type { RankingUser, GroupRanking } from "../api/types";
 
 interface Props {
+  saving: boolean;
   userName: string;
   userId?: number; // 현재 사용자 ID (선택적)
   profileColor: string;
@@ -14,6 +15,7 @@ interface Props {
 }
 
 export default function RankingPage({
+  saving,
   userName,
   userId,
   profileColor,
@@ -29,44 +31,24 @@ export default function RankingPage({
 
   // 랭킹 데이터 로드
   useEffect(() => {
-    const loadRankings = async () => {
-      setLoading(true);
-      setError(null);
-      
-      try {
-        // 개인 랭킹 로드
-        const personalData = await rankingApi.getPersonalRanking();
-        setPersonalRankings(personalData);
-        
-        // 내 순위 및 점수 찾기
-        if (userId) {
-          const myIndex = personalData.findIndex(u => u.id === userId);
-          if (myIndex !== -1) {
-            setMyRank(myIndex + 1);
-            setMyScore(personalData[myIndex].score);
-          }
-        } else {
-          // userId가 없으면 이름으로 찾기
-          const myIndex = personalData.findIndex(u => u.name === userName);
-          if (myIndex !== -1) {
-            setMyRank(myIndex + 1);
-            setMyScore(personalData[myIndex].score);
-          }
-        }
-        
-        // 그룹 랭킹 로드
-        const groupData = await rankingApi.getGroupRanking();
-        setGroupRankings(groupData);
-      } catch (err: any) {
-        console.error("랭킹 데이터 로드 실패:", err);
-        setError("랭킹을 불러오는데 실패했습니다.");
-      } finally {
-        setLoading(false);
-      }
-    };
-    
-    loadRankings();
-  }, [userName, userId]);
+    if (saving) return;
+    const controller = new AbortController();
+    setLoading(true);
+    setError(null);
+    rankingApi.getSummary(controller.signal).then(({ personal, groups }) => {
+      if (controller.signal.aborted) return;
+      setPersonalRankings(personal);
+      setGroupRankings(groups);
+      const index = personal.findIndex(u => u.id === userId);
+      setMyRank(index + 1);
+      setMyScore(personal[index]?.score ?? 0);
+    }).catch(() => {
+      if (!controller.signal.aborted) setError("랭킹을 불러오지 못했어요.");
+    }).finally(() => {
+      if (!controller.signal.aborted) setLoading(false);
+    });
+    return () => controller.abort();
+  }, [saving, userId]);
 
   const getRankIcon = (rank: number) => {
     if (rank === 1) return <Crown className="text-yellow-500" size={24} />;

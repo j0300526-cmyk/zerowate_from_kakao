@@ -65,8 +65,12 @@ def test_snapshot_restores_and_rejects_conflict(monkeypatch):
     import snapshot
 
     store = {}
+    reads = []
+    monkeypatch.setattr(snapshot, "_cached", None)
+    monkeypatch.setattr(snapshot, "transport", lambda: requests)
 
     def get(*args, **kwargs):
+        reads.append(args[0])
         response = requests.Response()
         response.status_code = 200 if store else 404
         response._content = store.get("data")
@@ -94,9 +98,16 @@ def test_snapshot_restores_and_rejects_conflict(monkeypatch):
     user = client.get("/api/users/me", headers=h).json()
     assert client.get("/api/users/me", headers=h).json() == user
     assert store["version"] == 1
+    assert len(reads) == 3  # initial metadata + data, metadata only on the next read
+    monkeypatch.setattr(snapshot, "_cached", None)
+    assert client.get("/api/users/me", headers=h).json() == user
+    assert len(reads) == 5
+    store["version"] += 1  # another instance committed
+    assert client.get("/api/users/me", headers=h).json() == user
+    assert len(reads) == 7
     assert client.put("/api/users/me", headers=h, json={"name":"Changed"}).status_code == 200
     assert client.get("/api/users/me", headers=h).json()["name"] == "Changed"
-    assert store["version"] == 2
+    assert store["version"] == 3
     def conflict(*args, **kwargs):
         response = requests.Response()
         response.status_code = 412
@@ -104,3 +115,21 @@ def test_snapshot_restores_and_rejects_conflict(monkeypatch):
     monkeypatch.setattr(snapshot.requests, "put", conflict)
     assert client.put("/api/users/me", headers=h, json={"name":"Ignored"}).status_code == 409
     assert client.get("/api/users/me", headers=h).json()["name"] == "Changed"
+
+def test_single_request_home_and_rankings():
+    h = guest()
+    day = datetime.now(KST).date().isoformat()
+    item = {"missionId": 1, "submission": "개인 기록"}
+    saved = client.post("/api/routines", headers=h, json={"start": day, "items": [item]}).json()
+    result = client.get("/api/home", headers=h, params={"day": day})
+    assert result.status_code == 200
+    assert "no-store" in result.headers["cache-control"]
+    data = result.json()
+    assert data["user"]["id"] == client.get("/api/users/me", headers=h).json()["id"]
+    assert "email" not in data["user"]
+    assert data["missions"] == saved
+    assert data["groups"] == client.get("/api/group-missions/my?date=" + day, headers=h).json()
+    assert client.get("/api/home?day=" + day, headers=guest()).json()["missions"] == {}
+    summary = client.get("/api/ranking/summary", headers=h).json()
+    for key, route in [("personal", "personal"), ("groups", "group")]:
+        assert summary[key] == client.get("/api/ranking/" + route, headers=h).json()

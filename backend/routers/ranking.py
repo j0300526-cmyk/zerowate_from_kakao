@@ -1,5 +1,5 @@
 # 랭킹 라우터
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Response
 from sqlalchemy.orm import Session
 from sqlalchemy import and_
 from database import get_db
@@ -123,7 +123,10 @@ async def get_group_ranking(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
-    """그룹 랭킹 조회"""
+    return group_totals(db)
+
+
+def group_totals(db, scores=None):
     groups = db.query(GroupMission).all()
     
     rankings = []
@@ -131,7 +134,7 @@ async def get_group_ranking(
         # 그룹 총점 계산
         total_score = 0
         for member in group.members:
-            total_score += calculate_user_score(member.user_id, db)
+            total_score += scores[member.user_id] if scores is not None else calculate_user_score(member.user_id, db)
         
         rankings.append({
             "id": group.id,
@@ -144,6 +147,15 @@ async def get_group_ranking(
     # 총점 순으로 정렬
     rankings.sort(key=lambda x: x["total_score"], reverse=True)
     return rankings
+
+@router.get("/summary")
+async def summary(response: Response, current_user: User = Depends(get_current_user),
+                  db: Session = Depends(get_db)):
+    response.headers["Cache-Control"] = "private, no-store"
+    personal = await get_personal_ranking(current_user, db)
+    scores = {u.id: u.score for u in personal}
+    return {"personal": personal, "groups": group_totals(db, scores)}
+
 
 @router.get("/my", response_model=MyRankResponse)
 async def get_my_rank(

@@ -3,7 +3,7 @@ import { guestId, request } from "../api/request";
 
 // The legacy app sometimes used Sunday as the storage key in Korea.
 // Reconstruct each week from the saved start date, independent of browser timezone.
-export async function loadHistory(): Promise<MissionsRecord> {
+export async function loadHistory(initial?: MissionsRecord): Promise<MissionsRecord> {
   const marker = "routines-imported:" + guestId();
   if (!localStorage.getItem(marker)) {
     const records = new Map<string, {
@@ -53,5 +53,5 @@ export async function loadHistory(): Promise<MissionsRecord> {
     }
     localStorage.setItem(marker, "1");
   }
-  return request<MissionsRecord>("/routines");
+  return initial ?? request<MissionsRecord>("/routines");
 }

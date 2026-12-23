@@ -20,9 +20,9 @@ from sqlalchemy.pool import NullPool
 logger = logging.getLogger(__name__)
 
 
-# Keep one immutable database image per worker. Always revalidate the
-# version with Blob. Each request still gets its own writable SQLite file.
-_cached = None
+# Only reuse a write precondition when the latest downloaded bytes match
+# the exact bytes acknowledged by a successful PUT in this worker.
+_last_write = None
 _thread = local()
 
 
@@ -46,43 +46,50 @@ class Snapshot:
         self.etag = None
         self.http = transport()
 
+    def download(self):
+        response = self.http.get(self.url, params={"cache": "0"},
+                                 headers={**self.headers, "Accept-Encoding": "identity"}, timeout=8)
+        if response.status_code == 404:
+            return None
+        response.raise_for_status()
+        data = gzip.decompress(response.content)
+        if not data.startswith(b"SQLite format 3"):
+            raise HTTPException(503, "저장된 데이터를 읽을 수 없어요.")
+        return data
+
     def load(self, path, template):
-        # Use the storage API's version for conditional writes. The delivery
-        # endpoint can rewrite ETags when serving encoded responses.
-        global _cached
+        self.original = self.download()
+        if self.original is not None:
+            path.write_bytes(self.original)
+            return
+        with closing(sqlite3.connect(path)) as target:
+            source = template.raw_connection()
+            try:
+                source.driver_connection.backup(target)
+            finally:
+                source.close()
+
+    def version_for_write(self):
+        if self.original is None:
+            return None  # create-only
+        cached = _last_write
+        if cached and cached[:2] == (self.url, self.original):
+            return cached[2]
+        # The delivery endpoint can rewrite ETags. On a cache miss, get the
+        # storage API version and make sure it still describes our input.
         metadata = self.http.get(
             "https://vercel.com/api/blob", params={"url": self.key},
             headers={**self.headers, "x-api-version": "13"}, timeout=8,
         )
-        if metadata.status_code != 404:
-            metadata.raise_for_status()
-            self.etag = metadata.json()["etag"]
-            cached = _cached
-            if cached and cached[:2] == (self.url, self.etag):
-                path.write_bytes(cached[2])
-                return
-        response = self.http.get(self.url, params={"cache": "0"},
-                                headers={**self.headers, "Accept-Encoding": "identity"}, timeout=8)
-        if response.status_code == 404 and metadata.status_code == 404:
-            with closing(sqlite3.connect(path)) as target:
-                source = template.raw_connection()
-                try:
-                    source.driver_connection.backup(target)
-                finally:
-                    source.close()
-            return
-        response.raise_for_status()
-        if not self.etag:
+        metadata.raise_for_status()
+        version = metadata.json()["etag"]
+        if not version or self.download() != self.original:
             raise HTTPException(409, "snapshot_conflict")
-        if self.etag != response.headers.get("ETag"):
-            logger.info("Using storage API version instead of delivery ETag")
-        data = gzip.decompress(response.content)
-        if not data.startswith(b"SQLite format 3"):
-            raise HTTPException(503, "저장된 데이터를 읽을 수 없어요.")
-        path.write_bytes(data)
-        _cached = (self.url, self.etag, data)
+        return version
 
     def save(self, path):
+        global _last_write
+        self.etag = self.version_for_write()
         headers = {
             **self.headers,
             "x-api-version": "13",
@@ -93,7 +100,6 @@ class Snapshot:
         }
         if self.etag:
             headers["x-if-match"] = self.etag
-        global _cached
         data = path.read_bytes()
         response = self.http.put(
             "https://vercel.com/api/blob", params={"pathname": self.key},
@@ -102,12 +108,14 @@ class Snapshot:
         if response.status_code in (409, 412) or (
             response.status_code == 400 and "already exists" in response.text.lower()
         ):
+            _last_write = None
             logger.warning("Snapshot conflict HTTP %s, conditional=%s", response.status_code, bool(self.etag))
             raise HTTPException(409, "snapshot_conflict")
         response.raise_for_status()
         self.etag = response.json().get("etag") or response.headers.get("ETag")
         if self.etag:
-            _cached = (self.url, self.etag, data)
+            _last_write = (self.url, data, self.etag)
+        self.original = data
 
 
 def snapshot_session(template):
@@ -124,7 +132,7 @@ def snapshot_session(template):
 
         try:
             snapshot.load(path, template)
-            with DurableSession(engine) as db:
+            with DurableSession(engine, info={"snapshot": True}) as db:
                 yield db
         except requests.RequestException as exc:
             logger.error("Blob storage failed (%s, HTTP %s)", type(exc).__name__,

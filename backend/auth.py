@@ -97,9 +97,17 @@ def get_current_user(
             profile_avatar="sprout",
             bio="Login-free public demo",
         )
-        db.add(user)
-        db.commit()
-        db.refresh(user)
+        if x_guest_id and db.info.get("snapshot"):
+            # New demo guests get a stable JS-safe id without a Blob upload.
+            # The first mutation persists the guest and the change atomically.
+            # Negative ids do not overlap existing auto-incrementing accounts.
+            user.id = -(int(digest[:13], 16) + 1)
+            db.add(user)
+            db.flush()
+        else:
+            db.add(user)
+            db.commit()
+            db.refresh(user)
     return user
 
 

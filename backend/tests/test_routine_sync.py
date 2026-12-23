@@ -66,7 +66,7 @@ def test_snapshot_restores_and_rejects_conflict(monkeypatch):
 
     store = {}
     reads = []
-    monkeypatch.setattr(snapshot, "_cached", None)
+    monkeypatch.setattr(snapshot, "_last_write", None)
     monkeypatch.setattr(snapshot, "transport", lambda: requests)
 
     def get(*args, **kwargs):
@@ -97,24 +97,26 @@ def test_snapshot_restores_and_rejects_conflict(monkeypatch):
     h = guest()
     user = client.get("/api/users/me", headers=h).json()
     assert client.get("/api/users/me", headers=h).json() == user
-    assert store["version"] == 1
-    assert len(reads) == 3  # initial metadata + data, metadata only on the next read
-    monkeypatch.setattr(snapshot, "_cached", None)
-    assert client.get("/api/users/me", headers=h).json() == user
-    assert len(reads) == 5
-    store["version"] += 1  # another instance committed
-    assert client.get("/api/users/me", headers=h).json() == user
-    assert len(reads) == 7
+    assert not store  # visiting the home page never writes to Blob
+    assert len(reads) == 2
     assert client.put("/api/users/me", headers=h, json={"name":"Changed"}).status_code == 200
+    assert store["version"] == 1
     assert client.get("/api/users/me", headers=h).json()["name"] == "Changed"
-    assert store["version"] == 3
+    assert client.get("/api/users/me", headers=h).json()["id"] == user["id"]
+    assert client.get("/api/home?day=2026-12-23", headers=guest()).json()["user"]["id"] != user["id"]
+    assert store["version"] == 1
+    assert all("private.blob" in url for url in reads)
+    monkeypatch.setattr(snapshot, "_last_write", None)
+    assert client.put("/api/users/me", headers=h, json={"name":"Restored"}).status_code == 200
+    assert store["version"] == 2
+    assert client.get("/api/users/me", headers=h).json()["name"] == "Restored"
     def conflict(*args, **kwargs):
         response = requests.Response()
         response.status_code = 412
         return response
     monkeypatch.setattr(snapshot.requests, "put", conflict)
     assert client.put("/api/users/me", headers=h, json={"name":"Ignored"}).status_code == 409
-    assert client.get("/api/users/me", headers=h).json()["name"] == "Changed"
+    assert client.get("/api/users/me", headers=h).json()["name"] == "Restored"
 
 def test_single_request_home_and_rankings():
     h = guest()

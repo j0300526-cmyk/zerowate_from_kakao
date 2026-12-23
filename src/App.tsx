@@ -32,9 +32,10 @@ import {
 import { calculateStreak, countTotalMissions } from "./utils/missions";
 import { INITIAL_FRIENDS } from "./constants/users";
 import { STORAGE_KEYS } from "./constants/storage";
-import { api, friendApi, groupMissionApi, dayMissionApi, request } from "./api";
+import { api, friendApi, groupMissionApi, request } from "./api";
 import RankingPage from "./pages/Ranking";
 import type { User, Friend } from "./api/types";
+import { applyGroups, applyPersonal, useMissionChecks } from "./useMissionChecks";
 import { loadHistory } from "./utils/personalMissionsStorage";
 
 interface HomeData {
@@ -55,13 +56,13 @@ function App() {
   const [profileAvatar, setProfileAvatar] = useState("sprout");
   const [userBio, setUserBio] = useState("친환경 실천 중!");
   const [userId, setUserId] = useState<number | undefined>(undefined);
-  const [missions, setMissions] = useState<MissionsRecord>({});
+  const [savedMissions, setMissions] = useState<MissionsRecord>({});
   const [selectedDate, setSelectedDate] = useState<string | null>(null);
   const [showAddMission, setShowAddMission] = useState(false);
 
   const allAvailableMissions = FRONTEND_MISSIONS;
 
-  const [saving, setSaving] = useState(false);
+  const [editingRoutines, setEditingRoutines] = useState(false);
   const [loadFailed, setLoadFailed] = useState(false);
   const [ready, setReady] = useState(false);
 
@@ -124,11 +125,6 @@ function App() {
   const [selectedInviteGroupId, setSelectedInviteGroupId] = useState<number | null>(null);
   const [sendingInvites, setSendingInvites] = useState(false);
 
-  const currentMissionsMemo = useMemo(
-    () => (selectedDate ? missions[selectedDate] || [] : []),
-    [selectedDate, missions]
-  );
-
   const updateSelectedDate = useCallback(
     (nextDate: string | null, options?: { followToday?: boolean }) => {
       if (typeof nextDate === "string") {
@@ -157,6 +153,26 @@ function App() {
     setTimeout(() => setErrorMessage(""), 3000);
   }, []);
 
+
+  const { pending, enqueue } = useMissionChecks(ready && !editingRoutines, changes => {
+    if (changes.some(c => c.kind === "personal")) {
+      setMissions(prev => applyPersonal(prev, changes));
+    }
+    if (changes.some(c => c.kind === "group")) {
+      groupMissionCacheRef.current.clear();
+      setMyGroupMissions(prev => applyGroups(prev, selectedDate, changes));
+    }
+  }, showError);
+
+  const edits = useMemo(() => Object.values(pending), [pending]);
+  const saving = editingRoutines || edits.length > 0;
+  const missions = useMemo(() => applyPersonal(savedMissions, edits), [savedMissions, edits]);
+  const currentMissionsMemo = useMemo(
+    () => (selectedDate ? missions[selectedDate] || [] : []),
+    [selectedDate, missions]
+  );
+  const visibleGroups = useMemo(() => applyGroups(myGroupMissions, selectedDate, edits),
+    [myGroupMissions, selectedDate, edits]);
 
   const loadInviteCandidates = useCallback(async () => {
     try {
@@ -255,7 +271,7 @@ function App() {
 
   const updateRoutines = async (save: () => Promise<void>) => {
     if (saving || !ready) return;
-    setSaving(true);
+    setEditingRoutines(true);
     try {
       await save();
     } catch (error) {
@@ -264,7 +280,7 @@ function App() {
         ? error.message : "저장 여부를 확인할 수 없어요. 다시 시도해 주세요.");
       await refreshHistory().catch(() => setLoadFailed(true));
     } finally {
-      setSaving(false);
+      setEditingRoutines(false);
     }
   };
 
@@ -280,15 +296,11 @@ function App() {
     setMissions(await request<MissionsRecord>("/routines/" + target.dayMissionId, { method: "DELETE" }));
   });
 
-  const toggleMission = (entry: PersonalMissionEntry) => updateRoutines(async () => {
-    if (!selectedDate || !entry.dayMissionId) return;
-    setMissions(prev => ({
-      ...prev,
-      [selectedDate]: prev[selectedDate].map(mission => mission.dayMissionId === entry.dayMissionId
-        ? { ...mission, completed: !entry.completed } : mission),
-    }));
-    await dayMissionApi.toggleComplete(selectedDate, entry.dayMissionId, !entry.completed);
-  });
+  const toggleMission = (entry: PersonalMissionEntry) => {
+    if (!ready || !selectedDate) return;
+    enqueue({ kind: "personal", day: selectedDate, id: entry.missionId,
+      submission: entry.submission, completed: !entry.completed });
+  };
 
   const handleAddMissionSelections = ({ missionIds }: { missionIds: number[] }) =>
     updateRoutines(async () => {
@@ -312,7 +324,7 @@ function App() {
           showError("하루 최대 3개까지 추가할 수 있어요.");
           return;
         }
-        // Temporary ids only exist while mutations are disabled.
+        // Checks on temporary rows are queued until creation succeeds.
         pending[fullDate] = [...current, ...items.map((m, index) =>
           ({ ...m, completed: false, dayMissionId: -1 - index }))];
       }
@@ -619,18 +631,15 @@ function App() {
               allAvailableMissions={allAvailableMissions}
               deleteMission={deleteMission}
               setShowAddMission={setShowAddMission}
-              myGroupMissions={myGroupMissions}
+              myGroupMissions={visibleGroups}
               setSelectedGroupMission={setSelectedGroupMission}
               currentStreak={currentStreak}
               onProfileClick={() => setCurrentPage("mypage")}
               onToggle={toggleMission}
               saving={saving}
-              setSaving={setSaving}
-              onGroupCheck={(id, checked) => {
-                groupMissionCacheRef.current.clear();
-                setMyGroupMissions(groups => groups.map(g => g.id === id ? { ...g, checked } : g));
+              onGroupCheck={(id, completed) => {
+                if (ready && selectedDate) enqueue({ kind: "group", day: selectedDate, id, completed });
               }}
-              onError={showError}
             />
           )}
 

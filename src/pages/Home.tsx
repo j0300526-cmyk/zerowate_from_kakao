@@ -3,7 +3,7 @@ import ProfileAvatar from "../components/ProfileAvatar";
 import { Plus, X, Leaf } from "lucide-react";
 import SegmentedControl from "../components/SegmentedControl";
 import { CatalogMission, Mission, PersonalMissionEntry, WeekDay } from "../types";
-import { groupMissionApi } from "../api/groupMission";
+
 interface Props {
   ready: boolean;
   userName: string;
@@ -29,8 +29,6 @@ interface Props {
   onToggle: (entry: PersonalMissionEntry) => void;
   saving: boolean;
   onGroupCheck: (id: number, checked: boolean) => void;
-  onError: (message: string) => void;
-  setSaving: (busy: boolean) => void;
 }
 
 export default function HomePage({
@@ -54,10 +52,8 @@ export default function HomePage({
   myGroupMissions,
   currentStreak,
   onProfileClick,
-  onToggle, saving, onGroupCheck, onError, setSaving,
+  onToggle, saving, onGroupCheck,
 }: Props) {
-  const [checkedMissions, setCheckedMissions] = React.useState<Record<number, boolean>>({});
-
   const resolveSubmissionLabel = (missionEntry: PersonalMissionEntry) => {
     const trimmed = missionEntry.submission?.trim();
     if (trimmed) return trimmed;
@@ -77,47 +73,6 @@ export default function HomePage({
     }
     return `미션-${missionEntry.missionId}`;
   };
-
-  const handleCheck = async (id: number) => {
-    if (!selectedDate) return;
-
-    const isMyGroup = myGroupMissions.some((mission) => mission.id === id);
-    if (!isMyGroup) {
-      return;
-    }
-    
-    if (saving) return;
-    setSaving(true);
-    const currentChecked = !!checkedMissions[id];
-    const newChecked = !currentChecked;
-
-    // 로컬 상태 먼저 업데이트 (낙관적 업데이트)
-    setCheckedMissions((prev) => ({ ...prev, [id]: newChecked }));
-
-    try {
-      await groupMissionApi.checkGroupMission(id, selectedDate, newChecked);
-      onGroupCheck(id, newChecked);
-    } catch (error) {
-      // 실패 시 로컬 상태 롤백
-      setCheckedMissions((prev) => ({ ...prev, [id]: currentChecked }));
-      onError("그룹 미션을 저장하지 못했어요. 다시 시도해 주세요.");
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  React.useEffect(() => {
-    // 그룹 미션 탭일 때 체크 상태 초기화
-    if (selectedDate && activeTab === "group") {
-        const checkedState: Record<number, boolean> = {};
-        myGroupMissions.forEach((mission) => {
-          checkedState[mission.id] = mission.checked || false;
-        });
-        setCheckedMissions(checkedState);
-    } else if (activeTab !== "group") {
-      setCheckedMissions({});
-    }
-  }, [selectedDate, activeTab, currentMissions, myGroupMissions]);
 
   return (
     <div className="page home-page">
@@ -193,15 +148,14 @@ export default function HomePage({
                       : "bg-white border-gray-200"
                   }`}
                 >
-                  <div className="flex items-center gap-3 flex-1">
-                    <button
-                      onClick={() =>
-                        onToggle(missionEntry)
-                      }
-                      disabled={saving}
-                      aria-label={`${resolveSubmissionLabel(missionEntry)} 완료`}
-                      aria-pressed={isChecked}
-                      className={`mission-check rounded-full border-2 flex items-center justify-center flex-shrink-0 ${
+                  <button
+                    type="button"
+                    className="mission-check flex items-center gap-3 flex-1 text-left"
+                    onClick={() => onToggle(missionEntry)}
+                    aria-label={`${resolveSubmissionLabel(missionEntry)} 완료`}
+                    aria-pressed={isChecked}
+                  >
+                    <span aria-hidden="true" className={`mission-circle rounded-full border-2 flex items-center justify-center flex-shrink-0 ${
                         isChecked
                           ? "bg-green-700 border-green-700"
                           : "border-gray-300 hover:border-green-400"
@@ -223,7 +177,7 @@ export default function HomePage({
                           />
                         </svg>
                       )}
-                    </button>
+                    </span>
                     <span
                       className={`text-base ${
                         isChecked
@@ -237,7 +191,7 @@ export default function HomePage({
                         )?.name ||
                         "(삭제된 미션)"}
                     </span>
-                  </div>
+                  </button>
                   <button
                     aria-label={`${resolveSubmissionLabel(missionEntry)} 삭제`}
                     disabled={saving}
@@ -314,16 +268,15 @@ export default function HomePage({
                   {/* 큰 노란 체크 */}
                   <button
                     aria-label={`${mission.name} 완료`}
-                    aria-pressed={!!checkedMissions[mission.id]}
-                    disabled={saving}
-                    onClick={() => handleCheck(mission.id)}
+                    aria-pressed={!!mission.checked}
+                    onClick={() => onGroupCheck(mission.id, !mission.checked)}
                     className={`mission-complete-toggle w-12 h-12 border-2 rounded-full flex items-center justify-center flex-shrink-0 ${
-                      checkedMissions[mission.id]
+                      mission.checked
                         ? "border-yellow-400 bg-yellow-100 text-yellow-500 shadow-lg"
                         : "border-yellow-300 bg-white text-yellow-400"
                     }`}
                   >
-                    {checkedMissions[mission.id] ? (
+                    {mission.checked ? (
                       <svg
                         xmlns="http://www.w3.org/2000/svg"
                         fill="none"

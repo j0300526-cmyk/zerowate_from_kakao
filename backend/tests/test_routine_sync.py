@@ -135,3 +135,29 @@ def test_single_request_home_and_rankings():
     summary = client.get("/api/ranking/summary", headers=h).json()
     for key, route in [("personal", "personal"), ("groups", "group")]:
         assert summary[key] == client.get("/api/ranking/" + route, headers=h).json()
+
+
+def test_batched_checks_preserve_last_choice_and_isolate_guests():
+    h = guest()
+    day = datetime.now(KST).date().isoformat()
+    items = [{"missionId": 1, "submission": label} for label in ("텀블러", "장바구니")]
+    assert client.post("/api/routines", headers=h, json={"start": day, "items": items}).is_success
+    group = client.post("/api/group-missions/", headers=h,
+                        json={"name": "Checks", "color": "bg-green-300"}).json()["id"]
+    assert client.post(f"/api/group-missions/{group}/join", headers=h).is_success
+    first = dict(kind="personal", id=1, day=day, submission="텀블러", completed=True)
+    second = dict(first, submission="장바구니")
+    shared = dict(kind="group", id=group, day=day, completed=True)
+    payload = {"changes": [first, second, shared, dict(first, completed=False)]}
+    for _ in range(2):
+        assert client.patch("/api/checks", json=payload, headers=h).json() == {"rejected": []}
+    bad = {"changes": [first, dict(second, completed=False), dict(shared, completed=False)]}
+    assert client.patch("/api/checks", json=bad, headers=guest()).json()["rejected"] == [0, 1, 2]
+    home = client.get("/api/home?day=" + day, headers=h).json()
+    assert [m["completed"] for m in home["missions"][day]] == [False, True]
+    assert home["groups"][0]["checked"] is True
+    payload = {"changes": [dict(first, submission="없음"), first, dict(shared, completed=False)]}
+    assert client.patch("/api/checks", json=payload, headers=h).json()["rejected"] == [0]
+    home = client.get("/api/home?day=" + day, headers=h).json()
+    assert all(m["completed"] for m in home["missions"][day])
+    assert not home["groups"][0]["checked"]

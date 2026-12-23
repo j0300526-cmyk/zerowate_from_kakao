@@ -8,7 +8,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import text
 from database import engine, Base, SessionLocal, ensure_day_mission_schema, ensure_user_profile_schema
 from models import CatalogMission, GroupMember, GroupMission, User
-from routers import routines, auth, users, missions, day_missions, group_missions, friends, ranking, utils, personal_routine
+from routers import checks, routines, auth, users, missions, day_missions, group_missions, friends, ranking, utils, personal_routine
 import json
 import os
 from dotenv import load_dotenv
@@ -125,6 +125,7 @@ app.add_middleware(
 )
 
 # 라우터 등록
+app.include_router(checks.router, prefix="/api")
 app.include_router(routines.router, prefix="/api")
 app.include_router(auth.router, prefix="/api")
 app.include_router(users.router, prefix="/api")

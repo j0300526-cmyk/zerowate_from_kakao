@@ -5,6 +5,7 @@ import SegmentedControl from "../components/SegmentedControl";
 import { CatalogMission, Mission, PersonalMissionEntry, WeekDay } from "../types";
 import { groupMissionApi } from "../api/groupMission";
 interface Props {
+  ready: boolean;
   userName: string;
   profileColor: string;
   profileAvatar: string;
@@ -33,6 +34,7 @@ interface Props {
 }
 
 export default function HomePage({
+  ready,
   userName,
   profileColor,
   profileAvatar,
@@ -123,9 +125,9 @@ export default function HomePage({
         <div>
           <p className="eyebrow">나의 작은 실천</p>
           <h1>오늘의 루틴</h1>
-          <p className="page-description">{userName || "사용자"}님, 오늘 실천할 미션을 확인해 보세요.</p>
+          <p className="page-description">{ready ? (userName || "사용자") + "님, " : ""}오늘 실천할 미션을 확인해 보세요.</p>
         </div>
-        <button onClick={onProfileClick} aria-label="내 프로필 보기" className="profile-avatar">
+        <button disabled={!ready} onClick={onProfileClick} aria-label="내 프로필 보기" className="profile-avatar">
           <ProfileAvatar avatar={profileAvatar} color={profileColor} size="md" />
         </button>
       </header>
@@ -133,7 +135,7 @@ export default function HomePage({
       <section className="routine-summary" aria-label="루틴 현황">
         <div className="summary-copy">
           <span className="summary-label"><Leaf size={16} aria-hidden="true" /> 꾸준함이 만드는 변화</span>
-          <p><strong>{currentStreak}</strong><span>일째 함께하는 중</span></p>
+          <p><strong>{ready ? currentStreak : "–"}</strong><span>일째 함께하는 중</span></p>
           <span className="summary-caption">작은 습관 하나가 내일을 바꿔요.</span>
         </div>
         <div className="summary-symbol" aria-hidden="true"><Leaf size={44} strokeWidth={1.3} /></div>
@@ -174,9 +176,11 @@ export default function HomePage({
         <section className="mission-section">
           <div className="section-heading">
             <h2>{isToday(selectedDate) ? "오늘의 미션" : `${formatDate()} 미션`}</h2>
-            <span className="count-pill" role="status">{currentMissions.filter(m => m.completed).length} / {currentMissions.length} 완료</span>
+            <span className="count-pill" role="status">{ready ? currentMissions.filter(m => m.completed).length + " / " + currentMissions.length + " 완료" : "불러오는 중…"}</span>
           </div>
-          {currentMissions.length > 0 ? (
+          {!ready ? (
+            <div className="empty-state"><Leaf size={28} aria-hidden="true" /><p>내 기록을 불러오고 있어요.</p><span>기다리는 동안 미션을 고를 수 있어요.</span></div>
+          ) : currentMissions.length > 0 ? (
             currentMissions.map((missionEntry, index) => {
               const missionKey = missionEntry.dayMissionId;
               const isChecked = !!missionEntry.completed;
@@ -258,7 +262,7 @@ export default function HomePage({
       {/* ===== 그룹 미션 ===== */}
       {activeTab === "group" && (
         <div className="space-y-4">
-          {myGroupMissions.length > 0 ? (
+          {!ready ? <p role="status">그룹을 불러오고 있어요…</p> : myGroupMissions.length > 0 ? (
             myGroupMissions.map((mission) => (
               <div
                 key={mission.id}

@@ -259,6 +259,7 @@ function App() {
     try {
       await save();
     } catch (error) {
+      setMissions(missions);
       showError(error instanceof Error && "status" in error
         ? error.message : "저장 여부를 확인할 수 없어요. 다시 시도해 주세요.");
       await refreshHistory().catch(() => setLoadFailed(true));
@@ -270,24 +271,23 @@ function App() {
   const deleteMission = (index: number) => updateRoutines(async () => {
     const target = currentMissionsMemo[index];
     if (!target?.dayMissionId) return;
+    const pending = { ...missions };
+    for (const { fullDate } of weekDays) {
+      pending[fullDate] = (missions[fullDate] || []).filter(m =>
+        m.missionId !== target.missionId || m.submission !== target.submission);
+    }
+    setMissions(pending);
     setMissions(await request<MissionsRecord>("/routines/" + target.dayMissionId, { method: "DELETE" }));
   });
 
   const toggleMission = (entry: PersonalMissionEntry) => updateRoutines(async () => {
     if (!selectedDate || !entry.dayMissionId) return;
-    const apply = (completed: boolean) => setMissions(prev => ({
+    setMissions(prev => ({
       ...prev,
       [selectedDate]: prev[selectedDate].map(mission => mission.dayMissionId === entry.dayMissionId
-        ? { ...mission, completed } : mission),
+        ? { ...mission, completed: !entry.completed } : mission),
     }));
-    apply(!entry.completed);
-    try {
-      const result = await dayMissionApi.toggleComplete(selectedDate, entry.dayMissionId, !entry.completed);
-      if (result.completed !== !entry.completed) apply(result.completed);
-    } catch (error) {
-      apply(Boolean(entry.completed));
-      throw error;
-    }
+    await dayMissionApi.toggleComplete(selectedDate, entry.dayMissionId, !entry.completed);
   });
 
   const handleAddMissionSelections = ({ missionIds }: { missionIds: number[] }) =>
@@ -300,11 +300,28 @@ function App() {
         showError("미션을 1~3개 선택해 주세요.");
         return;
       }
+      const pending = { ...missions };
+      for (const { fullDate } of weekDays) {
+        if (fullDate < selectedDate) continue;
+        const current = missions[fullDate] || [];
+        if (current.some(m => items.some(item => m.submission === item.submission))) {
+          showError("이미 추가된 루틴이 있어요.");
+          return;
+        }
+        if (current.length + items.length > 3) {
+          showError("하루 최대 3개까지 추가할 수 있어요.");
+          return;
+        }
+        // Temporary ids only exist while mutations are disabled.
+        pending[fullDate] = [...current, ...items.map((m, index) =>
+          ({ ...m, completed: false, dayMissionId: -1 - index }))];
+      }
+      setMissions(pending);
+      setShowAddMission(false);
       const next = await request<MissionsRecord>("/routines", {
         method: "POST", body: JSON.stringify({ start: selectedDate, items }),
       });
       setMissions(next);
-      setShowAddMission(false);
       showSuccess("주간 루틴이 추가되었어요!");
     });
 
@@ -558,13 +575,11 @@ function App() {
     }
   }, [myGroupMissions, selectedInviteGroupId]);
 
-  if (loadFailed || !ready) {
+  if (loadFailed) {
     return <main className="page" aria-live="polite">
       <h1>Zero Waste Routine</h1>
-      {loadFailed ? <>
         <p>내 기록을 불러오지 못했어요. 잠시 후 다시 시도해 주세요.</p>
         <button className="primary-button" onClick={() => { setReady(false); void initialize(); }}>다시 시도</button>
-      </> : <p>루틴을 불러오는 중이에요…</p>}
     </main>;
   }
 
@@ -577,7 +592,7 @@ function App() {
       <a href="#main-content" className="skip-link">본문으로 이동</a>
       <header className="app-header">
         <div className="brand"><Leaf size={23} aria-hidden="true" /><span>Zero Waste<span className="brand-detail">Routine</span></span></div>
-        <span className="brand-note">작은 실천, 더 나은 내일</span>
+        <span className="brand-note" role="status">{saving ? "저장 중…" : ready ? "작은 실천, 더 나은 내일" : "기록을 불러오는 중…"}</span>
       </header>
       <ErrorToast message={errorMessage} tone={messageTone} />
 
@@ -587,6 +602,7 @@ function App() {
         <main id="main-content" tabIndex={-1} key={currentPage}>
           {currentPage === "home" && (
             <HomePage
+              ready={ready}
               userName={userName}
               profileColor={profileColor}
               profileAvatar={profileAvatar}
@@ -672,7 +688,7 @@ function App() {
           )}
         </main>
 
-        <BottomTab currentPage={currentPage} setCurrentPage={(page) => {
+        <BottomTab disabled={!ready} currentPage={currentPage} setCurrentPage={(page) => {
           setCurrentPage(page);
           window.scrollTo({ top: 0, behavior: "instant" as ScrollBehavior });
         }} />

@@ -9,14 +9,15 @@ const tabs = [
   { page: "mypage", label: "마이", icon: UserRound },
 ] as const;
 
-export default function BottomTab({ currentPage, setCurrentPage }: {
+export default function BottomTab({ currentPage, setCurrentPage, disabled }: {
+  disabled?: boolean;
   currentPage: PageType;
   setCurrentPage: (page: PageType) => void;
 }) {
   return (
     <nav className="bottom-nav" aria-label="주요 메뉴">
       {tabs.map(({ page, label, icon: Icon }) => (
-        <button key={page} type="button" onClick={() => setCurrentPage(page)} aria-current={currentPage === page ? "page" : undefined}>
+        <button key={page} type="button" disabled={disabled} onClick={() => setCurrentPage(page)} aria-current={currentPage === page ? "page" : undefined}>
           <Icon size={22} strokeWidth={currentPage === page ? 2.2 : 1.7} aria-hidden="true" />
           <span>{label}</span>
         </button>

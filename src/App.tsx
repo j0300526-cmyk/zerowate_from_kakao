@@ -637,6 +637,7 @@ function App() {
               onProfileClick={() => setCurrentPage("mypage")}
               onToggle={toggleMission}
               saving={saving}
+              dateLocked={editingRoutines || edits.some(edit => edit.kind === "group")}
               onGroupCheck={(id, completed) => {
                 if (ready && selectedDate) enqueue({ kind: "group", day: selectedDate, id, completed });
               }}

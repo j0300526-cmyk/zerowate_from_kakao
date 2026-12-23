@@ -28,6 +28,7 @@ interface Props {
   onProfileClick?: () => void;
   onToggle: (entry: PersonalMissionEntry) => void;
   saving: boolean;
+  dateLocked: boolean;
   onGroupCheck: (id: number, checked: boolean) => void;
 }
 
@@ -52,7 +53,7 @@ export default function HomePage({
   myGroupMissions,
   currentStreak,
   onProfileClick,
-  onToggle, saving, onGroupCheck,
+  onToggle, saving, dateLocked, onGroupCheck,
 }: Props) {
   const resolveSubmissionLabel = (missionEntry: PersonalMissionEntry) => {
     const trimmed = missionEntry.submission?.trim();
@@ -105,7 +106,7 @@ export default function HomePage({
         {weekDays.map((day) => (
           <button
             key={day.fullDate}
-            disabled={saving}
+            disabled={dateLocked}
             onClick={() => setSelectedDate(day.fullDate)}
             aria-pressed={selectedDate === day.fullDate}
             aria-label={`${day.fullDate}${day.isToday ? ", 오늘" : ""}${isPerfectDay(day.fullDate) ? ", 미션 모두 완료" : ""}`}

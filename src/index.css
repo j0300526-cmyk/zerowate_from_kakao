@@ -92,6 +92,7 @@
   .section-heading h2 { font-size: 1.1rem; font-weight: 700; }
   .count-pill { font-size: .75rem; font-weight: 600; color: #4e6a58; background: #e9f0e9; padding: .35rem .6rem; border-radius: 2rem; white-space: nowrap; }
   .mission-row { display: flex; align-items: center; justify-content: space-between; gap: .5rem; padding: .85rem 1rem; border-width: 1px; border-radius: 1.25rem; margin-bottom: .65rem; }
+  .mission-check:active:not(:disabled), .mission-complete-toggle:active:not(:disabled) { transform: none; }
   .mission-check { min-width: 0; min-height: 2.75rem; }
   .mission-circle { width: 2.75rem; height: 2.75rem; }
   .mission-delete { color: #7b7f79; background: transparent; }

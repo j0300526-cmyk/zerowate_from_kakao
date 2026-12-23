@@ -3,6 +3,7 @@ import { X } from "lucide-react";
 
 interface Props {
   open: boolean;
+  instantClose?: boolean;
   title: string;
   description?: string;
   onClose: () => void;
@@ -10,7 +11,7 @@ interface Props {
 }
 
 /** Native focus containment, inert background and focus restoration. */
-export default function Dialog({ open, title, description, onClose, children }: Props) {
+export default function Dialog({ open, instantClose = false, title, description, onClose, children }: Props) {
   const ref = useRef<HTMLDialogElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const motion = useRef({ position: 0, velocity: 0 });
@@ -52,10 +53,10 @@ export default function Dialog({ open, title, description, onClose, children }: 
       if (Math.abs(motion.current.position - target) < 0.001 && Math.abs(motion.current.velocity) < 0.01) finish();
       else frame = requestAnimationFrame(tick);
     };
-    if (reduced.matches) finish();
+    if (reduced.matches || (!open && instantClose)) finish();
     else frame = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(frame);
-  }, [open]);
+  }, [open, instantClose]);
 
   return (
     <dialog

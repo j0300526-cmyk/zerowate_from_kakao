@@ -58,7 +58,7 @@ export default function AddMissionModal({
   };
 
   return (
-    <Dialog open={visible} onClose={onClose} title="개인 미션 추가하기" description="꾸준히 이어갈 작은 실천을 골라보세요.">
+    <Dialog instantClose open={visible} onClose={onClose} title="개인 미션 추가하기" description="꾸준히 이어갈 작은 실천을 골라보세요.">
 
         {/* 대주제 선택 (1단계) */}
         <div className="mb-4">

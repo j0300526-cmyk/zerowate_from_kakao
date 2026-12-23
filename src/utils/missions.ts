@@ -4,7 +4,7 @@ import { getTodayKST } from "./date";
 
 export const calculateStreak = (missions: MissionsRecord): number => {
   const doneDates = new Set(
-    Object.keys(missions).filter((date) => (missions[date] || []).length > 0),
+    Object.keys(missions).filter((date) => (missions[date] || []).some(mission => mission.completed)),
   );
   if (doneDates.size === 0) return 0;
 
@@ -44,7 +44,7 @@ export const calculatePersonalMissionScore = (
 ): number => {
   const dayMissions = missions[dateStr] || [];
   // 하루 최대 3개까지 1점씩
-  return Math.min(dayMissions.length, 3);
+  return Math.min(dayMissions.filter(m => m.completed).length, 3);
 };
 
 /**

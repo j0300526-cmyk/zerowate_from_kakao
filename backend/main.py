@@ -1,10 +1,11 @@
 # FastAPI 메인 애플리케이션
-from fastapi import FastAPI
+from fastapi import FastAPI, Depends, Response
+from database import get_db
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import text
 from database import engine, Base, SessionLocal, ensure_day_mission_schema, ensure_user_profile_schema
 from models import CatalogMission, GroupMember, GroupMission, User
-from routers import auth, users, missions, day_missions, group_missions, friends, ranking, utils, personal_routine
+from routers import routines, auth, users, missions, day_missions, group_missions, friends, ranking, utils, personal_routine
 import json
 import os
 from dotenv import load_dotenv
@@ -121,6 +122,7 @@ app.add_middleware(
 )
 
 # 라우터 등록
+app.include_router(routines.router, prefix="/api")
 app.include_router(auth.router, prefix="/api")
 app.include_router(users.router, prefix="/api")
 app.include_router(missions.router, prefix="/api")
@@ -140,8 +142,12 @@ async def root():
     }
 
 @app.get("/health")
-async def health_check():
-    return {"status": "healthy"}
+@app.get("/api/health")
+def health_check(response: Response, db=Depends(get_db)):
+    db.execute(text("SELECT 1 FROM users LIMIT 1"))
+    response.headers["Cache-Control"] = "no-store"
+    storage = "blob" if os.getenv("BLOB_READ_WRITE_TOKEN") and not os.getenv("DATABASE_URL") else engine.dialect.name
+    return {"status": "healthy", "storage": storage}
 
 if __name__ == "__main__":
     import uvicorn

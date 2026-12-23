@@ -4,8 +4,6 @@ import { Plus, X, Leaf } from "lucide-react";
 import SegmentedControl from "../components/SegmentedControl";
 import { CatalogMission, Mission, PersonalMissionEntry, WeekDay } from "../types";
 import { groupMissionApi } from "../api/groupMission";
-import { saveDayMissions, loadDayMissions, saveWeeklyRoutineCompletion } from "../utils/personalMissionsStorage";
-
 interface Props {
   userName: string;
   profileColor: string;
@@ -27,7 +25,11 @@ interface Props {
   setSelectedGroupMission: (m: Mission) => void;
   currentStreak: number;
   onProfileClick?: () => void;
-  loadDay?: (dateStr: string, options?: { force?: boolean }) => Promise<void>;
+  onToggle: (entry: PersonalMissionEntry) => void;
+  saving: boolean;
+  onGroupCheck: (id: number, checked: boolean) => void;
+  onError: (message: string) => void;
+  setSaving: (busy: boolean) => void;
 }
 
 export default function HomePage({
@@ -50,12 +52,9 @@ export default function HomePage({
   myGroupMissions,
   currentStreak,
   onProfileClick,
-  loadDay,
+  onToggle, saving, onGroupCheck, onError, setSaving,
 }: Props) {
   const [checkedMissions, setCheckedMissions] = React.useState<Record<number, boolean>>({});
-  const [personalMissionChecked, setPersonalMissionChecked] = React.useState<Record<string, boolean>>({});
-  const getMissionKey = (missionEntry: PersonalMissionEntry) =>
-    `${missionEntry.missionId}::${missionEntry.submission}`;
 
   const resolveSubmissionLabel = (missionEntry: PersonalMissionEntry) => {
     const trimmed = missionEntry.submission?.trim();
@@ -85,6 +84,8 @@ export default function HomePage({
       return;
     }
     
+    if (saving) return;
+    setSaving(true);
     const currentChecked = !!checkedMissions[id];
     const newChecked = !currentChecked;
 
@@ -93,72 +94,17 @@ export default function HomePage({
 
     try {
       await groupMissionApi.checkGroupMission(id, selectedDate, newChecked);
+      onGroupCheck(id, newChecked);
     } catch (error) {
       // 실패 시 로컬 상태 롤백
       setCheckedMissions((prev) => ({ ...prev, [id]: currentChecked }));
-      console.error("그룹 미션 체크 상태 업데이트 실패:", error);
+      onError("그룹 미션을 저장하지 못했어요. 다시 시도해 주세요.");
+    } finally {
+      setSaving(false);
     }
   };
 
-  const handlePersonalMissionCheck = async (missionEntry: PersonalMissionEntry) => {
-    if (!selectedDate) return;
-    
-    const key = getMissionKey(missionEntry);
-    const currentChecked = !!personalMissionChecked[key];
-    const newChecked = !currentChecked;
-
-    // 로컬 상태 먼저 업데이트 (낙관적 업데이트)
-    setPersonalMissionChecked((prev) => ({ ...prev, [key]: newChecked }));
-
-    try {
-      // 주간 루틴인 경우: 주간 루틴 완료 상태 저장
-      // 일일 미션인 경우: 로컬 스토리지에 완료 상태 저장
-      if (missionEntry.is_weekly_routine) {
-        saveWeeklyRoutineCompletion(
-          selectedDate,
-          missionEntry.missionId,
-          missionEntry.submission,
-          newChecked
-        );
-      } else {
-        const dayMissions = loadDayMissions(selectedDate);
-        const missionIndex = dayMissions.findIndex(
-          (m) => m.missionId === missionEntry.missionId && m.submission === missionEntry.submission
-        );
-        
-        if (missionIndex >= 0) {
-          dayMissions[missionIndex] = {
-            ...dayMissions[missionIndex],
-            completed: newChecked,
-          };
-          saveDayMissions(selectedDate, dayMissions);
-        }
-      }
-      
-      // 미션 목록 다시 불러오기
-      if (loadDay && selectedDate) {
-        await loadDay(selectedDate, { force: true });
-      }
-    } catch (error) {
-      // 실패 시 로컬 상태 롤백
-      setPersonalMissionChecked((prev) => ({ ...prev, [key]: currentChecked }));
-      console.error("체크 상태 업데이트 실패:", error);
-    }
-  };
-
-  // 날짜나 탭이 변경될 때 서버에서 불러온 completed 상태로 초기화
   React.useEffect(() => {
-    if (selectedDate && activeTab === "personal") {
-      const checkedState: Record<string, boolean> = {};
-      currentMissions.forEach((missionEntry) => {
-        const key = getMissionKey(missionEntry);
-        checkedState[key] = missionEntry.completed || false;
-      });
-      setPersonalMissionChecked(checkedState);
-    } else {
-      setPersonalMissionChecked({});
-    }
-    
     // 그룹 미션 탭일 때 체크 상태 초기화
     if (selectedDate && activeTab === "group") {
         const checkedState: Record<number, boolean> = {};
@@ -202,6 +148,7 @@ export default function HomePage({
         {weekDays.map((day) => (
           <button
             key={day.fullDate}
+            disabled={saving}
             onClick={() => setSelectedDate(day.fullDate)}
             aria-pressed={selectedDate === day.fullDate}
             aria-label={`${day.fullDate}${day.isToday ? ", 오늘" : ""}${isPerfectDay(day.fullDate) ? ", 미션 모두 완료" : ""}`}
@@ -227,12 +174,12 @@ export default function HomePage({
         <section className="mission-section">
           <div className="section-heading">
             <h2>{isToday(selectedDate) ? "오늘의 미션" : `${formatDate()} 미션`}</h2>
-            <span className="count-pill" role="status">{currentMissions.filter(m => personalMissionChecked[getMissionKey(m)]).length} / {currentMissions.length} 완료</span>
+            <span className="count-pill" role="status">{currentMissions.filter(m => m.completed).length} / {currentMissions.length} 완료</span>
           </div>
           {currentMissions.length > 0 ? (
             currentMissions.map((missionEntry, index) => {
-              const missionKey = getMissionKey(missionEntry);
-              const isChecked = !!personalMissionChecked[missionKey];
+              const missionKey = missionEntry.dayMissionId;
+              const isChecked = !!missionEntry.completed;
               return (
                 <div
                   key={missionKey}
@@ -245,8 +192,9 @@ export default function HomePage({
                   <div className="flex items-center gap-3 flex-1">
                     <button
                       onClick={() =>
-                        handlePersonalMissionCheck(missionEntry)
+                        onToggle(missionEntry)
                       }
+                      disabled={saving}
                       aria-label={`${resolveSubmissionLabel(missionEntry)} 완료`}
                       aria-pressed={isChecked}
                       className={`mission-check rounded-full border-2 flex items-center justify-center flex-shrink-0 ${
@@ -288,6 +236,7 @@ export default function HomePage({
                   </div>
                   <button
                     aria-label={`${resolveSubmissionLabel(missionEntry)} 삭제`}
+                    disabled={saving}
                     onClick={() => deleteMission(index)}
                     className="icon-button mission-delete"
                   >
@@ -300,7 +249,7 @@ export default function HomePage({
             <div className="empty-state"><Leaf size={28} aria-hidden="true" /><p>작은 실천부터 시작해 볼까요?</p><span>아래에서 오늘 할 미션을 골라보세요.</span></div>
           )}
 
-          <button className="primary-button add-mission-button" onClick={() => selectedDate && setShowAddMission(true)} disabled={!selectedDate}>
+          <button className="primary-button add-mission-button" onClick={() => selectedDate && setShowAddMission(true)} disabled={!selectedDate || saving}>
             <Plus size={20} aria-hidden="true" /> 미션 추가하기
           </button>
         </section>
@@ -362,6 +311,7 @@ export default function HomePage({
                   <button
                     aria-label={`${mission.name} 완료`}
                     aria-pressed={!!checkedMissions[mission.id]}
+                    disabled={saving}
                     onClick={() => handleCheck(mission.id)}
                     className={`mission-complete-toggle w-12 h-12 border-2 rounded-full flex items-center justify-center flex-shrink-0 ${
                       checkedMissions[mission.id]

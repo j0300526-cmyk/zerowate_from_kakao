@@ -8,8 +8,6 @@ import type { RankingUser, GroupRanking } from "../api/types";
 
 interface Props {
   userName: string;
-  currentStreak: number;
-  totalMissionsCount: number;
   userId?: number; // 현재 사용자 ID (선택적)
   profileColor: string;
   profileAvatar: string;
@@ -17,8 +15,6 @@ interface Props {
 
 export default function RankingPage({
   userName,
-  currentStreak,
-  totalMissionsCount,
   userId,
   profileColor,
   profileAvatar,
@@ -118,7 +114,7 @@ export default function RankingPage({
           </div>
           <div className="text-right">
             <div className="text-2xl font-bold text-green-600">
-              {myScore > 0 ? myScore : totalMissionsCount}
+              {loading || error ? "–" : myScore}
             </div>
             <p className="text-xs text-gray-500">점수</p>
           </div>

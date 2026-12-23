@@ -1,0 +1,104 @@
+from datetime import datetime, timedelta
+from uuid import uuid4
+
+from fastapi.testclient import TestClient
+from auth import KST
+from main import app
+
+client = TestClient(app)
+
+
+def guest():
+    return {"X-Guest-Id": str(uuid4())}
+
+
+def test_personal_history_and_score():
+    h = guest()
+    uid = client.get("/api/users/me", headers=h).json()["id"]
+    today = datetime.now(KST).date()
+    day = today.isoformat()
+    item = {"missionId": 1, "submission": "텀블러 사용하기"}
+    payload = {"start": day, "items": [item]}
+    result = client.post("/api/routines", headers=h, json=payload).json()
+    assert len(result) == 7 - today.weekday()
+    assert client.post("/api/routines", headers=h, json=payload).status_code == 409
+    mid = result[day][0]["dayMissionId"]
+    url = f"/api/days/{day}/missions/{mid}/complete"
+
+    def ranking():
+        users = client.get("/api/ranking/personal", headers=h).json()
+        user = next(u for u in users if u["id"] == uid)
+        return user["score"], user["streak"]
+
+    assert ranking() == (0, 0)
+    assert client.patch(url, headers=h, json={"completed": True}).status_code == 200
+    assert ranking() == (1, 1)
+    other = guest()
+    assert client.get("/api/routines", headers=other).json() == {}
+    assert client.patch(url, headers=other, json={"completed": False}).status_code == 404
+    assert client.get("/api/routines", headers=h).json()[day][0]["completed"]
+    assert client.delete(f"/api/routines/{mid}", headers=h).json() == {}
+    assert ranking() == (0, 0)
+    legacy = [dict(item, date=day, completed=True)]
+    for _ in range(2):
+        assert len(client.post("/api/routines/import", headers=h, json=legacy).json()[day]) == 1
+    assert ranking() == (1, 1)
+
+
+def test_group_points_are_daily_and_health_works():
+    for path in ["/health", "/api/health"]:
+        assert client.get(path).json()["status"] == "healthy"
+    h = guest()
+    group = client.post("/api/group-missions/", headers=h,
+                        json={"name": "Daily points", "color": "bg-green-300"}).json()["id"]
+    assert client.post(f"/api/group-missions/{group}/join", headers=h).status_code == 200
+    for i in range(3):
+        day = (datetime.now(KST).date() - timedelta(days=i)).isoformat()
+        assert client.post(f"/api/group-missions/{group}/check", headers=h,
+                           json={"date": day, "completed": True}).status_code == 200
+        ranking = client.get("/api/ranking/group", headers=h).json()
+        assert next(g for g in ranking if g["id"] == group)["total_score"] == (i+1)*2
+
+
+def test_snapshot_restores_and_rejects_conflict(monkeypatch):
+    import requests
+    import snapshot
+
+    store = {}
+
+    def get(*args, **kwargs):
+        response = requests.Response()
+        response.status_code = 200 if store else 404
+        response._content = store.get("data")
+        response.headers["ETag"] = str(store.get("version", 0))
+        return response
+
+    def put(*args, headers, data, **kwargs):
+        response = requests.Response()
+        assert headers["x-vercel-blob-access"] == "private"
+        if store and headers.get("x-if-match") != str(store["version"]):
+            response.status_code = 412
+        else:
+            store.update(data=data, version=store.get("version", 0)+1)
+            response.status_code = 200
+            response._content = ('{"etag":"%s"}' % store["version"]).encode()
+        return response
+
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    monkeypatch.setenv("BLOB_READ_WRITE_TOKEN", "vercel_blob_rw_mock_example")
+    monkeypatch.setattr(snapshot.requests, "get", get)
+    monkeypatch.setattr(snapshot.requests, "put", put)
+    h = guest()
+    user = client.get("/api/users/me", headers=h).json()
+    assert client.get("/api/users/me", headers=h).json() == user
+    assert store["version"] == 1
+    assert client.put("/api/users/me", headers=h, json={"name":"Changed"}).status_code == 200
+    assert client.get("/api/users/me", headers=h).json()["name"] == "Changed"
+    assert store["version"] == 2
+    def conflict(*args, **kwargs):
+        response = requests.Response()
+        response.status_code = 412
+        return response
+    monkeypatch.setattr(snapshot.requests, "put", conflict)
+    assert client.put("/api/users/me", headers=h, json={"name":"Ignored"}).status_code == 409
+    assert client.get("/api/users/me", headers=h).json()["name"] == "Changed"

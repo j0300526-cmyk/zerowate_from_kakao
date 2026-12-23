@@ -18,7 +18,7 @@ load_dotenv()
 # starts, so this is intentionally not durable storage.
 DEFAULT_DATABASE_URL = (
     "sqlite:////tmp/zero_waste.db"
-    if os.getenv("VERCEL")
+    if os.getenv("VERCEL") or os.getenv("LAMBDA_TASK_ROOT")
     else "sqlite:///./zero_waste.db"
 )
 DATABASE_URL = os.getenv("DATABASE_URL", DEFAULT_DATABASE_URL)
@@ -194,6 +194,10 @@ def ensure_user_profile_schema():
 
 # 데이터베이스 세션 의존성 (FastAPI에서 Depends(get_db)로 사용)
 def get_db():
+    if os.getenv("BLOB_READ_WRITE_TOKEN") and not os.getenv("DATABASE_URL"):
+        from snapshot import snapshot_session
+        yield from snapshot_session(engine)
+        return
     db = SessionLocal()
     try:
         yield db

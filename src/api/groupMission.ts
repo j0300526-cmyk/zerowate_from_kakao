@@ -5,7 +5,7 @@ import type { GroupMission } from "./types";
 export const groupMissionApi = {
   // 전체 그룹 목록 조회
   getAll: async (): Promise<GroupMission[]> => {
-    return request("/group-missions");
+    return request("/group-missions/");
   },
 
   // 특정 그룹 상세 조회
@@ -69,7 +69,7 @@ export const groupMissionApi = {
     name: string,
     color: string = "bg-blue-300"
   ): Promise<GroupMission> => {
-    return request("/group-missions", {
+    return request("/group-missions/", {
       method: "POST",
       body: JSON.stringify({ name, color }),
     });

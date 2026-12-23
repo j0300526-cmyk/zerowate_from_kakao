@@ -5,8 +5,8 @@ from sqlalchemy import func, and_
 from database import get_db
 from models import User, DayMission, GroupMissionCheck, GroupMember, GroupMission
 from schemas import RankingUserResponse, MyRankResponse
-from auth import get_current_user
-from datetime import date, timedelta
+from auth import get_current_user, KST
+from datetime import datetime, timedelta
 from typing import List
 
 router = APIRouter(prefix="/ranking", tags=["랭킹"])
@@ -49,6 +49,7 @@ def calculate_user_score(user_id: int, db: Session) -> int:
             checks_by_date[check.date][group_member.group_mission_id].append(check.user_id)
     
     for date_checks in checks_by_date.values():
+        daily_score = 0
         for group_id, completed_users in date_checks.items():
             if user_id in completed_users:
                 # 그룹원 수 확인
@@ -56,15 +57,16 @@ def calculate_user_score(user_id: int, db: Session) -> int:
                     GroupMember.group_mission_id == group_id
                 ).all()
                 if len(group) == 3 and len(completed_users) == 3:
-                    group_score = max(group_score, 4)  # 보너스 4점
+                    daily_score = max(daily_score, 4)  # 보너스 4점
                 else:
-                    group_score = max(group_score, 2)  # 기본 2점
-    
+                    daily_score = max(daily_score, 2)  # 기본 2점
+
+        group_score += daily_score
     return personal_score + group_score
 
 def calculate_streak(user_id: int, db: Session) -> int:
     """연속 달성일 계산"""
-    completed_dates = db.query(func.distinct(DayMission.date)).filter(
+    completed_dates = db.query(DayMission.date).distinct().filter(
         and_(
             DayMission.user_id == user_id,
             DayMission.completed == True
@@ -75,7 +77,7 @@ def calculate_streak(user_id: int, db: Session) -> int:
         return 0
     
     completed_dates_set = {d[0] for d in completed_dates}
-    today = date.today()
+    today = datetime.now(KST).date()
     streak = 0
     
     while True:
@@ -93,7 +95,10 @@ async def get_personal_ranking(
     db: Session = Depends(get_db)
 ):
     """개인 랭킹 조회"""
-    users = db.query(User).all()
+    users = db.query(User).filter(
+        (User.id == current_user.id) | User.day_missions.any() |
+        User.group_memberships.any() | ~User.email.endswith("@guest.zero-waste.local")
+    ).all()
     
     rankings = []
     for user in users:
